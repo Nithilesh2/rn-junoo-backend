@@ -1,0 +1,42 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_DEFAULT_REGION: "ap-south-1"
+    AWS_ACCOUNT_ID: "585768173226"
+    ECR_REPOSITORY: "junoo-backend"
+    ECR_REGISTRY: "585768173226.dkr.ecr.ap-south-1.amazonaws.com"
+    IMAGE_REPO_URI: "585768173226.dkr.ecr.ap-south-1.amazonaws.com/junoo-backend"
+
+phases:
+  install:
+    commands:
+      - echo "Verifying Docker CLI availability..."
+      - docker --version
+
+  pre_build:
+    commands:
+      - echo "Authenticating Docker with Amazon ECR..."
+      - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+      - |
+        if [ -n "${CODEBUILD_RESOLVED_SOURCE_VERSION:-}" ]; then
+          COMMIT_HASH=$(echo "$CODEBUILD_RESOLVED_SOURCE_VERSION" | cut -c 1-7)
+          IMAGE_TAG="$COMMIT_HASH"
+        else
+          IMAGE_TAG="build-$(date -u +%Y%m%d%H%M%S)"
+        fi
+      - export IMAGE_TAG
+      - 'echo "Using image tag: $IMAGE_TAG"'
+
+  build:
+    commands:
+      - echo "Building Docker image from root Dockerfile..."
+      - docker build -t "$IMAGE_REPO_URI:$IMAGE_TAG" -t "$IMAGE_REPO_URI:latest" .
+
+  post_build:
+    commands:
+      - echo "Pushing Docker images to Amazon ECR..."
+      - docker push "$IMAGE_REPO_URI:$IMAGE_TAG"
+      - docker push "$IMAGE_REPO_URI:latest"
+      - 'echo "Pushed image URI (commit tag): $IMAGE_REPO_URI:$IMAGE_TAG"'
+      - 'echo "Pushed image URI (latest tag): $IMAGE_REPO_URI:latest"'
