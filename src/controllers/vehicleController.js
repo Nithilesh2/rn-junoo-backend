@@ -1,5 +1,8 @@
 const mongoose = require("mongoose");
 const Vehicle = require("../models/Vehicle");
+const FuelEntry = require("../models/FuelEntry");
+const Expense = require("../models/Expense");
+const ReserveEvent = require("../models/ReserveEvent");
 
 const ALLOWED_VEHICLE_TYPES = ["car", "bike", "scooty"];
 const ALLOWED_VEHICLE_FUEL_TYPES = ["petrol", "diesel", "cng", "electric"];
@@ -508,7 +511,47 @@ const updateVehicle = async (req, res) => {
   }
 };
 
+const performCascadeDelete = async ({ vehicleId, userId, session }) => {
+  const options = session ? { session } : {};
+
+  const deletedVehicle = await Vehicle.findOneAndDelete(
+    { _id: vehicleId, userId },
+    options
+  );
+
+  if (!deletedVehicle) {
+    return null;
+  }
+
+  const scopeFilter = { userId, vehicleId: deletedVehicle._id };
+  const [fuelResult, expenseResult, reserveResult] = await Promise.all([
+    FuelEntry.deleteMany(scopeFilter, options),
+    Expense.deleteMany(scopeFilter, options),
+    ReserveEvent.deleteMany(scopeFilter, options),
+  ]);
+
+  return {
+    deletedVehicle,
+    deletedCounts: {
+      fuelEntries: fuelResult.deletedCount ?? 0,
+      expenses: expenseResult.deletedCount ?? 0,
+      reserveEvents: reserveResult.deletedCount ?? 0,
+    },
+  };
+};
+
+const isTransactionUnsupportedError = (error) => {
+  const msg = String(error?.message || "");
+  return (
+    error?.code === 20 ||
+    msg.includes("Transaction numbers are only allowed on a replica set") ||
+    msg.includes("transactions are not supported")
+  );
+};
+
 const deleteVehicle = async (req, res) => {
+  let session = null;
+
   try {
     const { id } = req.params;
 
@@ -527,9 +570,29 @@ const deleteVehicle = async (req, res) => {
       });
     }
 
-    const deletedVehicle = await Vehicle.findOneAndDelete({ _id: id, userId });
+    let result = null;
+    session = await mongoose.startSession();
 
-    if (!deletedVehicle) {
+    try {
+      await session.withTransaction(async () => {
+        result = await performCascadeDelete({ vehicleId: id, userId, session });
+        if (!result) {
+          await session.abortTransaction();
+        }
+      });
+    } catch (txError) {
+      if (isTransactionUnsupportedError(txError)) {
+        result = await performCascadeDelete({
+          vehicleId: id,
+          userId,
+          session: null,
+        });
+      } else {
+        throw txError;
+      }
+    }
+
+    if (!result) {
       return res.status(404).json({
         success: false,
         message: "Vehicle not found",
@@ -538,7 +601,8 @@ const deleteVehicle = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Vehicle deleted successfully",
+      message: "Vehicle and associated records deleted successfully",
+      deletedCounts: result.deletedCounts,
     });
   } catch (error) {
     if (error.name === "CastError") {
@@ -553,6 +617,10 @@ const deleteVehicle = async (req, res) => {
       success: false,
       message: "Internal server error",
     });
+  } finally {
+    if (session) {
+      await session.endSession().catch(() => {});
+    }
   }
 };
 
