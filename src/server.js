@@ -24,32 +24,35 @@ app.use(express.json());
 // Connect to MongoDB
 connectDB();
 
-// Public root route
-app.get("/", (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "Welcome to Junoo API!",
-  });
-});
+const DB_STATES = {
+  0: "disconnected",
+  1: "connected",
+  2: "connecting",
+  3: "disconnecting",
+};
 
-// Readiness / health check endpoint for ECS Express Mode & load balancers
-app.get("/health", (req, res) => {
-  const isDbConnected = mongoose.connection.readyState === 1;
+const sendHealthResponse = (req, res) => {
+  const readyState = mongoose.connection.readyState;
+  const database = DB_STATES[readyState] || "disconnected";
 
-  if (!isDbConnected) {
+  if (readyState !== 1) {
     return res.status(503).json({
       success: false,
       status: "unhealthy",
-      database: "disconnected",
+      database,
     });
   }
 
   return res.status(200).json({
     success: true,
     status: "healthy",
-    database: "connected",
+    database,
   });
-});
+};
+
+// Public root & readiness/health check endpoints for ECS Express Mode & load balancers
+app.get("/", sendHealthResponse);
+app.get("/health", sendHealthResponse);
 
 // Routes
 app.use("/api/vehicles", vehicleRoutes);
