@@ -256,6 +256,17 @@ const getReserveEvents = async (req, res) => {
       }
 
       filter.vehicleId = vehicle._id;
+    } else {
+      // Exclude orphaned reserve events whose parent vehicle has been deleted.
+      const userVehicles = await Vehicle.find({ userId }, { _id: 1 }).lean();
+      if (userVehicles.length === 0) {
+        return res.status(200).json({
+          success: true,
+          count: 0,
+          data: [],
+        });
+      }
+      filter.vehicleId = { $in: userVehicles.map((vehicle) => vehicle._id) };
     }
 
     const events = await ReserveEvent.find(filter)

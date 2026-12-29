@@ -257,6 +257,17 @@ const getExpenses = async (req, res) => {
       }
 
       filter.vehicleId = vehicle._id;
+    } else {
+      // Exclude orphaned expenses whose parent vehicle has been deleted.
+      const userVehicles = await Vehicle.find({ userId }, { _id: 1 }).lean();
+      if (userVehicles.length === 0) {
+        return res.status(200).json({
+          success: true,
+          count: 0,
+          data: [],
+        });
+      }
+      filter.vehicleId = { $in: userVehicles.map((vehicle) => vehicle._id) };
     }
 
     if (category !== undefined) {
@@ -676,6 +687,10 @@ const getExpenseSummary = async (req, res) => {
       }
 
       baseMatch.vehicleId = vehicle._id;
+    } else {
+      // Exclude orphaned expenses from deleted vehicles in summary totals.
+      const userVehicles = await Vehicle.find({ userId }, { _id: 1 }).lean();
+      baseMatch.vehicleId = { $in: userVehicles.map((vehicle) => vehicle._id) };
     }
 
     // Consistent UTC date boundaries: [startDate, endDate) and [prevStartDate, prevEndDate)
